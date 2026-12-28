@@ -9,7 +9,7 @@
 #   curl -sL https://github.com/facontidavide/cloudini/archive/refs/tags/${version}.tar.gz | sha256sum
 
 context:
-  version: "1.5.0"
+  version: "1.6.0"
 
 package:
   name: cloudini
@@ -17,7 +17,7 @@ package:
 
 source:
   - url: https://github.com/facontidavide/cloudini/archive/refs/tags/${{ version }}.tar.gz
-    sha256: 1bb5031e863ac331224321e92aea0fa4a389539f2e6445ed9cc881464dd2717f
+    sha256: d12715919fa88ba14e573b716cbcb29327f080b0fba6ecb1cfb724af7ae7033e
   # mcap is a header-only dependency of the CLI and is not packaged for C++ on
   # conda-forge; fetch it here (network is available during the source stage but
   # NOT during the build script) and feed it in via -DMCAP_INCLUDE_DIR below.
@@ -40,7 +40,9 @@ build:
       else:
         # Locate the pre-fetched mcap headers regardless of the archive's top dir.
         - MCAP_INCLUDE_DIR="$(find "$PWD/mcap-src" -type d -path '*/cpp/mcap/include' | head -1)"
-        - cmake ${CMAKE_ARGS} -GNinja -B build -S cloudini_lib -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCLOUDINI_FORCE_VENDORED_DEPS=OFF -DCLOUDINI_BUILD_BENCHMARKS=OFF -DBUILD_TESTING=OFF -DMCAP_INCLUDE_DIR="${MCAP_INCLUDE_DIR}" -DCMAKE_INSTALL_PREFIX=$PREFIX
+        # 64-bit ARM: the SIMD code paths need sse2neon.h, which cloudini would download at configure time.
+        - if [ -f "$PREFIX/include/sse2neon/sse2neon.h" ]; then SSE2NEON_ARG="-DSSE2NEON_INCLUDE_DIR=$PREFIX/include/sse2neon"; fi
+        - cmake ${CMAKE_ARGS} -GNinja -B build -S cloudini_lib -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCLOUDINI_FORCE_VENDORED_DEPS=OFF -DCLOUDINI_BUILD_BENCHMARKS=OFF -DBUILD_TESTING=OFF -DMCAP_INCLUDE_DIR="${MCAP_INCLUDE_DIR}" ${SSE2NEON_ARG:-} -DCMAKE_INSTALL_PREFIX=$PREFIX
         - cmake --build build --parallel ${CPU_COUNT}
         - cmake --install build
 
@@ -59,6 +61,9 @@ requirements:
     - lz4-c
     # cxxopts is header-only (CLI arg parsing); found via find_package(cxxopts).
     - cxxopts
+    # Header-only, used in the sources on 64-bit ARM; the version that cloudini pins.
+    - if: aarch64 or arm64
+      then: sse2neon ==1.9.1
   # libcloudini_lib has an unversioned SONAME: pin consumers to the minor release.
   run_exports:
     - ${{ pin_subpackage('cloudini', upper_bound='x.x') }}
